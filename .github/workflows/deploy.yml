@@ -1,66 +1,52 @@
-name: Multi-Cloud Progressive Lab new
-
+name: Multi-Cloud Parallel
 on:
   workflow_dispatch:
-    inputs:
-      target:
-        description: 'Select Deployment Mode'
-        type: choice
-        options:
-          - 1-hetzner-direct-ip
-          - 2-hetzner-cloudflare-tunnel
-          - 3-flyio-serverless
-          - 4-both-hetzner-and-flyio
-        required: true
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - ".github/workflows/4-both-hetzner-and-flyio.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/demo-app
+  FLY_APP_NAME: advizors-demo-app
 
 jobs:
-  # =========================================================================
-  # JOB 1: Build Docker Image Once (Converts repo name to lowercase for GHCR)
-  # =========================================================================
-  build:
+  # JOB 1: Build Once & Push Immutable Artifact to GHCR
+  build-and-push:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
     outputs:
-      image: ${{ steps.lower.outputs.image }}
+      image_tag: ${{ steps.meta.outputs.tag }}
+      image_latest: ${{ steps.meta.outputs.latest }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: docker/login-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - id: lower
-        run: echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]'):latest" >> $GITHUB_OUTPUT
-
-      - uses: docker/build-push-action@v6
-        with:
-          push: true
-          tags: ${{ steps.lower.outputs.image }}
-
-  # =========================================================================
-  # LAB 1: Hetzner Direct Public IP (Port 80 -> 8080, No Cloudflare)
-  # =========================================================================
-  deploy-hetzner-direct:
-    needs: build
-    if: inputs.target == '1-hetzner-direct-ip'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: hetznercloud/setup-hcloud@v1
-      - env:
-          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          IMAGE_URL: ${{ needs.build.outputs.image }}
+      - name: Set valid lowercase image tags
+        id: meta
         run: |
-          printf "#cloud-config\npackage_update: true\npackages:\n  - docker.io\nruncmd:\n  - systemctl enable --now docker\n  - docker run -d --restart always -e CLOUD_TARGET=hetzner-direct -p 80:8080 %s\n" "$IMAGE_URL" > startup.yaml
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "tag=ghcr.io/${OWNER}/demo-app:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          echo "latest=ghcr.io/${OWNER}/demo-app:latest" >> "$GITHUB_OUTPUT"
 
-          hcloud server create \
-            --name lab1-hetzner-${{ github.run_number }} \
-            --type cx23 \
-            --image ubuntu-24.04 \
-            --user-data-from-file startup.yaml
+      - name: Build and push OCI image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./app
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.latest }}
 
-          IP=$(hcloud server ip lab1-hetzner-${{ github.run_number }})
-          echo "LAB 1 LIVE IN ~60s AT: http://$IP (Port 80)"
+  
