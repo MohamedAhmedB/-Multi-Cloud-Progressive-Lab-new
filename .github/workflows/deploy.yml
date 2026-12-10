@@ -1,4 +1,4 @@
-name: Multi-Cloud Progressive Lab
+name: Multi-Cloud Progressive Lab new
 
 on:
   workflow_dispatch:
